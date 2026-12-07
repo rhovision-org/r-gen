@@ -14,6 +14,16 @@ reward. They do **not** define a value-proposition state machine. r-gen makes it
 user-requested primitive: a proposition cell that a qualified validator can validate, that can
 be disputed, and whose validated state can be proved to an approver.
 
+## Domain-neutral reading
+
+A proposition is not restricted to physical goods. The quantity term is an amount with a unit
+(`tonnes`, `m3`, `hours`, `days`, `inspections`); the quality term is what the good or work is;
+the variance term is the declared dispersion. The same cell expresses an offered-labour offer,
+for example 40 hours of journeyman electrical work. A completed-labour claim can reference that
+offer: proposition validation qualifies the offer, while claim validation assesses the completed
+work. The goods / offered-labour / completed-labour mapping is in
+[quantity, quality and variance](../reference/variance-model.md).
+
 ## How the Rholang expresses it
 
 - `contracts/src/deploy/22_value.rho` — `ValuePropositionFactory@"propose"` creates a

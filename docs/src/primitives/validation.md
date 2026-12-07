@@ -15,6 +15,10 @@ Validation is the quality half of the handshake. It requires a qualified validat
 the claimant, a credential proof, a verdict, and evidence/quality records. It is the moment the
 claim and validation pair becomes a K-Asset.
 
+For completed labour, validation assesses the quality of the delivered work; for goods, it
+assesses the delivered quantity's quality. In both cases the claim + validation pair becomes the
+K-Asset.
+
 ## How the Rholang expresses it
 
 - `Claim@"validate"` consumes `claimState`, rejects self-validation and late validation,

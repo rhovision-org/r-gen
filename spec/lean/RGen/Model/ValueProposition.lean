@@ -44,10 +44,12 @@ structure VPState where
   disputeCase : Option Id
   deadlineHeight : Height
   comments : List Id
-  /-- Declared quantity mean and variance rate (basis points). -/
+  /-- Declared amount in the proposition's unit (goods or hours); the unit text is not
+      encoded, and the model is domain-neutral. Variance rate in basis points. -/
   quantityMean : Nat
   quantityBps : Nat
-  /-- Declared quality mean (4..20) and variance rate (basis points). -/
+  /-- Declared expected quality score on the shared 4..20 validation rubric, and its
+      variance rate in basis points. The rubric is domain-neutral. -/
   qualityMean : Nat
   qualityBps : Nat
   varianceN : Nat

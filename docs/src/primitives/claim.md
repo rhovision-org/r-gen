@@ -16,6 +16,11 @@ A claim states the work element, its quantity, its definition, and the agreed cl
 quantity half of the handshake; validation is the quality half. The claim is a durable record,
 not a transient message.
 
+A claim is also the completion event for labour. Its `quantity {unit, value}` is the realized
+amount (hours, days, inspections, tonnes), and `valuePropositionRef` may point at the offer; the
+claim snapshots the offer's variance at creation. The claim's validation supplies the quality of
+the delivered work and creates the K-Asset.
+
 ## How the Rholang expresses it
 
 - `contracts/src/deploy/20_claim.rho` — `ClaimFactory@"create"` checks the required fields
