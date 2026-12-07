@@ -160,7 +160,7 @@ def vp_asset(unit: str = "inspections", mean: int = 12,
              kind: str = "inspection", spec: str = "structural",
              quality_mean: int = 12, quantity_bps: int = 400,
              quality_bps: int = 1200, n: int = 30) -> dict:
-    """Dan's quantity/quality/variance description for a value proposition."""
+    """Dan's quantity/quality/variance description for a good or offered labour."""
     return {
         "quantity": {"unit": unit, "mean": mean},
         "quality": {"kind": kind, "spec": spec,

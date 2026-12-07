@@ -19,6 +19,9 @@ The claim+validation pair is the K-Asset. Approval is a separate, qualified act 
 validation. K-Assets can be nested; the core records the nesting order and the approval data
 without minting a token.
 
+The K-Asset is the completed or delivered instance: the claim's realized quantity, the
+validation's quality, and, when a proposition is referenced, the proposition's variance snapshot.
+
 ## How the Rholang expresses it
 
 - `contracts/src/deploy/20_claim.rho` calls `makeKAsset` from `finalizeValidation`; the

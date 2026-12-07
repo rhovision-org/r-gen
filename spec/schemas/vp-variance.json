@@ -2,29 +2,32 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rgen.vp-variance/v1",
   "title": "Value proposition quantity, quality and variance",
-  "description": "Dan Robles's value-proposition description: a quantity (a volume, weight, count, etc.), a quality (what the thing is), and a variance rate for each branch around the mean. The rate is the dimensionless second moment, sigma^2 / mean^2, in basis points.",
+  "description": "Dan Robles's value-proposition description: a quantity (a volume, weight, count, time or effort), a quality (what the good or work is), and a variance rate for each branch around the mean. The rate is the dimensionless second moment, sigma^2 / mean^2, in basis points. It describes goods, offered labour and completed labour alike.",
   "type": "object",
   "required": ["quantity", "quality", "variance"],
   "additionalProperties": false,
   "properties": {
     "quantity": {
       "type": "object",
+      "description": "An amount with a unit. The unit may be a count, measure, time or effort (e.g. tonnes, m3, hours, days, inspections). mean is the declared amount; a claim records the realized value.",
       "required": ["unit", "mean"],
       "additionalProperties": false,
       "properties": {
-        "unit": {"type": "string", "minLength": 1},
-        "mean": {"type": "integer", "minimum": 1}
+        "unit": {"type": "string", "minLength": 1, "description": "Unit of the amount, including time or effort units."},
+        "mean": {"type": "integer", "minimum": 1, "description": "Declared expected amount."}
       }
     },
     "quality": {
       "type": "object",
+      "description": "What the good or work is: kind and spec. mean is an expected score on the shared 4..20 validation rubric, not the physical grade.",
       "required": ["kind", "spec", "scale", "mean"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"type": "string", "minLength": 1},
-        "spec": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "minLength": 1, "description": "Category of the good or work (e.g. gold, irrigation water, journeyman electrician)."},
+        "spec": {"type": "string", "minLength": 1, "description": "Grade, trade, scope or standard (e.g. 23 karat, potable, commercial wiring NEC 2023)."},
         "scale": {
           "type": "object",
+          "description": "The shared 4..20 validation-rubric range.",
           "required": ["min", "max"],
           "additionalProperties": false,
           "properties": {
@@ -32,11 +35,12 @@
             "max": {"type": "integer", "maximum": 20}
           }
         },
-        "mean": {"type": "integer", "minimum": 4, "maximum": 20}
+        "mean": {"type": "integer", "minimum": 4, "maximum": 20, "description": "Expected score on the shared 4..20 validation rubric (a summary, not the physical grade)."}
       }
     },
     "variance": {
       "type": "object",
+      "description": "Declared dispersion around each branch; the same meaning for goods and labour.",
       "required": ["quantityBps", "qualityBps", "n"],
       "additionalProperties": false,
       "properties": {

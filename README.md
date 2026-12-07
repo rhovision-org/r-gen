@@ -19,6 +19,14 @@ set can still express the papers' claim → validation → approval handshake an
 is not the public purpose of the repo. It deliberately does **not** tokenise, price, pay,
 score risk, run panels, or administer a governance layer.
 
+A value proposition uses three domain-neutral terms: a **quantity** (an amount and its unit,
+including time or effort such as hours or days), a **quality** (what the good or work is), and a
+**variance** (declared dispersion in each branch). The same description covers physical goods,
+offered labour and completed labour. An offered-labour proposition is the offer; a
+completed-labour claim references it with the realized quantity, validation supplies the realized
+quality, and the K-Asset is the completed instance. The schema and lifecycle are in
+`docs/src/reference/variance-model.md`.
+
 > The fundamental problem is that the value of engineering is invisible — there is little or
 > no accounting of 'true' engineering value in society because there are few tools that
 > accurately measure it. — Robles & Bowers, *Blockchain Engineering Stewardship* (2017)
@@ -45,7 +53,7 @@ code headers use citation keys and page numbers.
 | `10_identity.rho` | Per-address identity cell + first-writer-wins directory |
 | `11_credentials.rho` | Genesis `Issuer` + per-credential cell + issued registry |
 | `20_claim.rho` | Per-claim cell: work element, selection criteria, quantity/definition, clock, comments, value-proposition ref; creates the K-Asset on validation; private K-Asset library |
-| `22_value.rho` | Per-value-proposition cell: propose, validate, comment, withdraw, dispute |
+| `22_value.rho` | Per-value-proposition cell: quantity/quality/variance declaration; propose, validate, comment, withdraw, dispute |
 | `30_oracle.rho` | Per-case cell: one credential-proved adjudicator, evidence, decide, execute via the subject's private capability |
 | `40_provenance.rho` | Per-asset cell: anchors, comments, verify |
 

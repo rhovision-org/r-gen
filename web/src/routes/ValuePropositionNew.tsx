@@ -103,7 +103,8 @@ export default function ValuePropositionNew() {
       <Panel title={<h1>New value proposition</h1>}>
         <p className="muted small">
           Free text is hashed locally. The subject reference can be a project URI or a
-          registry name for the asset the proposition is about.
+          registry name for the good or work the proposition is about. The same form covers
+          goods, offered labour and completed work.
         </p>
         <div className="grid two">
           <div>
@@ -179,7 +180,7 @@ export default function ValuePropositionNew() {
         </div>
         <div className="grid two">
           <div>
-            <Field label="Quantity unit" hint="m3, kg, inspections, …">
+            <Field label="Quantity unit" hint="hours, days, kg, m3, inspections, …">
               <input value={unit} onChange={(event) => setUnit(event.target.value)} />
             </Field>
             <Field label="Quantity mean">
@@ -190,10 +191,10 @@ export default function ValuePropositionNew() {
                 onChange={(event) => setQuantityMean(event.target.value)}
               />
             </Field>
-            <Field label="Quality kind" hint="what the thing is">
+            <Field label="Quality kind" hint="what the good or work is">
               <input value={kind} onChange={(event) => setKind(event.target.value)} />
             </Field>
-            <Field label="Quality specification">
+            <Field label="Quality specification" hint="grade, trade or scope">
               <input value={spec} onChange={(event) => setSpec(event.target.value)} />
             </Field>
           </div>

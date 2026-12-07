@@ -60,9 +60,9 @@ fn hash_field(value: &Value, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// A value proposition describes the asset as quantity, quality and a variance rate
-/// around the mean. The rate is dimensionless basis points (sigma^2 / mean^2), so the
-/// core stays integer-only.
+/// A value proposition describes a good or a unit of offered work as quantity, quality
+/// and a variance rate around the mean. The rate is dimensionless basis points
+/// (sigma^2 / mean^2), so the core stays integer-only.
 fn vp_asset(value: &Value) -> Result<()> {
     let quantity = object(value.get("quantity").unwrap_or(&Value::Null), "quantity")?;
     text(&Value::Object(quantity.clone()), "unit")?;
@@ -477,6 +477,26 @@ mod tests {
     #[test]
     fn accepts_a_value_proposition_with_quantity_quality_and_variance() {
         validate_payload("vp", &value_proposition(), 100).unwrap();
+    }
+
+    #[test]
+    fn accepts_a_value_proposition_for_offered_labour() {
+        let mut labour = value_proposition();
+        labour["quantity"] = json!({"unit": "hours", "mean": 40});
+        labour["quality"] = json!({
+            "kind": "journeyman electrician",
+            "spec": "commercial wiring, NEC 2023",
+            "scale": {"min": 4, "max": 20},
+            "mean": 16
+        });
+        validate_payload("vp", &labour, 100).unwrap();
+
+        let mut completed = claim();
+        completed["work"] = json!({"titleHash": "t", "discipline": "electrical",
+                                   "jurisdiction": "US-TX", "projectRef": "p"});
+        completed["quantity"] = json!({"unit": "hours", "value": 40});
+        completed["valuePropositionRef"] = json!({"id": "rho:id:offer", "uri": "rho:id:offer"});
+        validate_payload("claim", &completed, 100).unwrap();
     }
 
     #[test]
