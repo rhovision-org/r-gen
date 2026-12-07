@@ -50,3 +50,11 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 tokio = { version = "1", features = ["macros", "time", "rt", "rt-multi-thread", "sync"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# RUSTSEC-2026-0620: the released `crypto_box` 0.9.1 pins `curve25519-dalek` 4.x,
+# which has no patched release (the fix is 5.1.0+). This vendored copy is the
+# crates.io release with only that dependency constraint changed; see
+# vendor/README.md. It mirrors rhovision-org/rholo's fix. Drop the patch once
+# crypto_box ships a release built on Dalek 5.
+[patch.crates-io]
+crypto_box = { path = "vendor/crypto_box-0.9.1" }
