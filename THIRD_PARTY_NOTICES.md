@@ -7,6 +7,9 @@ r-gen is AGPL-3.0-only. The Pareto core has no r-cash or ERTP dependency.
   `841cb842876369deaa63e3b3e26c20d60e6c74c6`. The verification node is
   `e2d073dcd02f1e560ccb84749937138a1e184b0b`.
 - Rust crates in `Cargo.lock`; their licences are recorded by the crates themselves.
+  `vendor/crypto_box-0.9.1` is the crates.io release (Apache-2.0 OR MIT), with only its
+  `curve25519-dalek` constraint changed for RUSTSEC-2026-0620; its licence files travel
+  with it.
 - The papers under `docs/papers/` are **third-party copyrighted works, not AGPL**. They are
   already public on Arweave and the authors' websites and are included here as cited
   reference material. Per-paper authors, venues, copyright holders and SHA-256 are in
