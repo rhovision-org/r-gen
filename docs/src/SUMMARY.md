@@ -42,6 +42,7 @@
 - [Workflow HAZOP: multi-agent run](reference/workflow-hazop.md)
 - [Red team](reference/red-team.md)
 - [Deploy semantics](reference/deploy-semantics.md)
+- [Application testing](reference/application-testing.md)
 - [Guard conformance](reference/guard-conformance.md)
 - [Rholang control-flow style](reference/rholang-style.md)
 - [Proof audit](reference/proof-audit.md)

@@ -109,8 +109,12 @@ plan. Extension suites (payments, risk, panels, governance) are not implemented 
 | Oracle | `unit_oracle`, `concurrency_core`, RT-009/010/012/022; evidence/execute/expire/close gaps |
 | Provenance | `unit_provenance`, RT-011; create refusals untested |
 | End-to-end | `unit_core`, `integration_core` |
-| Web | `wasm-smoke`, `read.spec`, `handshake.spec`, 11 Vitest tests |
+| Web | `wasm-smoke`, `read.spec`, `handshake.spec`, and Vitest coverage of failure parsing, journal transitions and the genesis pin |
 | Installer/Root | `install.py` 9/9 Root check, `install_testnet.py`; devnet `devnet-verify`; RT-029/037 |
+
+The browser-write rules — journal the intent before submission, keep an unresolved outcome
+`unknown`, and verify the pinned genesis before writes become ready — are in
+[application testing](../reference/application-testing.md).
 
 ## Gaps
 

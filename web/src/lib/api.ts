@@ -15,6 +15,49 @@ export class ChainRefusal extends Error {
   }
 }
 
+/** A structured failure from the WASM boundary, whether finalised or unresolved. */
+export interface WireFailure {
+  code: string;
+  message: string;
+  deployId?: string | null;
+  refusal?: string;
+  deploy?: Receipt;
+}
+
+function failureFromEnvelope(envelope: RefusalEnvelope): WireFailure {
+  return {
+    code: envelope.code || "unknown",
+    message: envelope.message || envelope.code || "write failed",
+    deployId: envelope.deployId ?? envelope.deploy?.deployId ?? null,
+    refusal: envelope.refusal,
+    deploy: envelope.deploy,
+  };
+}
+
+function failureFromText(text: string): WireFailure | null {
+  if (!text.trimStart().startsWith("{")) return null;
+  try {
+    const value = JSON.parse(text) as Partial<RefusalEnvelope> | null;
+    if (typeof value !== "object" || value === null || value.ok !== false) return null;
+    if (typeof value.code !== "string") return null;
+    return failureFromEnvelope(value as RefusalEnvelope);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The WASM facade rejects with a JSON string (see `rgen-wasm::js_error`), while a
+ * contract refusal arrives as `ChainRefusal`. Both carry a code and, when the deploy
+ * was submitted, a deploy id. This is the single parser for both shapes.
+ */
+export function failureOf(error: unknown): WireFailure | null {
+  if (error instanceof ChainRefusal) return failureFromEnvelope(error.envelope);
+  if (typeof error === "string") return failureFromText(error);
+  if (error instanceof Error) return failureFromText(error.message);
+  return null;
+}
+
 export function decode<T>(text: string): Envelope<T> {
   const value = JSON.parse(text) as Envelope<T>;
   if (typeof value !== "object" || value === null || !("ok" in value)) {
@@ -42,6 +85,8 @@ export function refusalOf(error: unknown): RefusalEnvelope | null {
 }
 
 export function message(error: unknown): string {
+  const failure = failureOf(error);
+  if (failure) return failure.message;
   if (error instanceof Error) return error.message;
   return String(error);
 }

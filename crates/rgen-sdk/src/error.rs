@@ -114,6 +114,22 @@ impl SdkError {
             _ => None,
         }
     }
+
+    /// The browser's vocabulary for this error. `refused` and `deploy` are finalised;
+    /// `unknown`, `chain` and `decode` are unresolved and must not be recorded as a
+    /// failed write.
+    pub fn wire_code(&self) -> &'static str {
+        match self {
+            SdkError::Refused { .. } => "refused",
+            SdkError::DeployFailed { .. } => "deploy",
+            SdkError::Unknown { .. } | SdkError::NoReply { .. } => "unknown",
+            SdkError::Validation(_) => "validation",
+            SdkError::Decode(_) => "decode",
+            SdkError::Core(_) | SdkError::Chain(_) => "chain",
+            SdkError::NoKey => "locked",
+            SdkError::TermTooLarge { .. } => "term",
+        }
+    }
 }
 
 impl From<rcash_core::CoreError> for SdkError {
@@ -124,3 +140,67 @@ impl From<rcash_core::CoreError> for SdkError {
 
 /// The SDK result type.
 pub type Result<T> = std::result::Result<T, SdkError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unresolved_deploys_stay_unknown() {
+        let unknown = SdkError::Unknown {
+            deploy_id: "aa".into(),
+            last: "not processed".into(),
+        };
+        assert_eq!(unknown.wire_code(), "unknown");
+        assert_eq!(unknown.deploy_id(), Some("aa"));
+
+        let no_reply = SdkError::NoReply {
+            deploy_id: "bb".into(),
+            block_number: 9,
+        };
+        assert_eq!(no_reply.wire_code(), "unknown");
+        assert_eq!(no_reply.deploy_id(), Some("bb"));
+    }
+
+    #[test]
+    fn finalized_failures_are_distinct() {
+        let failed = SdkError::DeployFailed {
+            error: "boom".into(),
+            block_hash: Some("cc".into()),
+            deploy_id: Some("dd".into()),
+        };
+        assert_eq!(failed.wire_code(), "deploy");
+        assert_eq!(failed.deploy_id(), Some("dd"));
+
+        let unsubmitted = SdkError::DeployFailed {
+            error: "boom".into(),
+            block_hash: None,
+            deploy_id: None,
+        };
+        assert_eq!(unsubmitted.wire_code(), "deploy");
+        assert_eq!(unsubmitted.deploy_id(), None);
+    }
+
+    #[test]
+    fn refusals_and_pre_submission_errors_map_to_the_browser_vocabulary() {
+        let refused = SdkError::refused("not open");
+        assert_eq!(refused.wire_code(), "refused");
+        assert_eq!(refused.deploy_id(), None);
+
+        assert_eq!(SdkError::NoKey.wire_code(), "locked");
+        assert_eq!(SdkError::Validation("bad".into()).wire_code(), "validation");
+        assert_eq!(
+            SdkError::TermTooLarge {
+                bytes: 10,
+                budget: 5,
+            }
+            .wire_code(),
+            "term"
+        );
+        assert_eq!(SdkError::Decode("bad".into()).wire_code(), "decode");
+        assert_eq!(
+            SdkError::Chain(ChainError::Transport("down".into())).wire_code(),
+            "chain"
+        );
+    }
+}

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { initWasm, Rgen } from "../wasm";
 import * as db from "./db";
+import { verifyGenesis } from "./genesis";
 import { assertPinnedRoot } from "./manifest";
 import {
   DEVNET,
@@ -204,6 +205,7 @@ export const useWallet = create<WalletState>((set, get) => ({
           `shard mismatch: expected ${profile.shard}, node reports ${status.shardId}`,
         );
       }
+      await verifyGenesis(get().node, profile);
       const components = JSON.parse(await retry(() => client.resolve_all())) as Record<
         string,
         { uri: string; version: number }

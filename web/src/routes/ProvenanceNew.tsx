@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { message, parseWrite } from "../lib/api";
+import { message } from "../lib/api";
 import { commaList } from "../lib/format";
-import * as journal from "../lib/journal";
 import { useWallet } from "../lib/store";
+import { attempt } from "../lib/write";
 import { ErrorBox, Field, Panel } from "../components/ui";
 
 export default function ProvenanceNew() {
@@ -21,16 +21,24 @@ export default function ProvenanceNew() {
     try {
       const declared = commaList(writers);
       if (address && !declared.includes(address)) declared.push(address);
-      const envelope = parseWrite<{ id?: string; uri?: string }>(
-        await client.provenance_create(
-          JSON.stringify({
-            assetRef: { uri: assetRef.trim() },
-            writers: declared,
-          }),
-        ),
+      const result = await attempt<{ id?: string; uri?: string }>(
+        "provenance",
+        "provenance created",
+        undefined,
+        () =>
+          client.provenance_create(
+            JSON.stringify({
+              assetRef: { uri: assetRef.trim() },
+              writers: declared,
+            }),
+          ),
+        (envelope) => ({ uri: envelope.data.uri ?? envelope.data.id }),
       );
-      const uri = envelope.data.uri ?? envelope.data.id;
-      await journal.fromReceipt("provenance", envelope.deploy, "provenance created", uri);
+      if (!result.ok) {
+        setError(message(result.cause));
+        return;
+      }
+      const uri = result.envelope.data.uri ?? result.envelope.data.id;
       if (uri) navigate(`/provenance/${uri}`);
     } catch (cause) {
       setError(message(cause));
