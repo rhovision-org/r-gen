@@ -1,7 +1,20 @@
 import { addJournal, listJournal } from "./db";
-import type { JournalEntry, Receipt } from "./types";
+import type { JournalEntry } from "./types";
 
 export type { JournalEntry };
+
+/**
+ * Persist a write attempt before it is submitted. The WASM facade signs and submits in
+ * one call, so no deploy id exists yet: `unknown` is the honest state until an outcome
+ * arrives. The returned id is stable across a reload.
+ */
+export function begin(kind: string, summary: string, uri?: string): Promise<string> {
+  return record({ kind, uri, status: "unknown", summary });
+}
+
+export type JournalPatch = Partial<
+  Pick<JournalEntry, "status" | "deployId" | "blockNumber" | "refusal" | "uri">
+>;
 
 export async function record(
   entry: Omit<JournalEntry, "id" | "createdAt"> & { id?: string },
@@ -11,49 +24,11 @@ export async function record(
   return id;
 }
 
-export function fromReceipt(
-  kind: string,
-  receipt: Receipt,
-  summary: string,
-  uri?: string,
-): Promise<string> {
-  return record({
-    kind,
-    uri,
-    opId: undefined,
-    deployId: receipt.deployId,
-    blockNumber: receipt.blockNumber,
-    status: receipt.finalized ? "finalized" : "submitted",
-    summary,
-  });
-}
-
-export function fromRefusal(
-  kind: string,
-  reason: string,
-  summary: string,
-  receipt?: Receipt,
-  uri?: string,
-): Promise<string> {
-  return record({
-    kind,
-    uri,
-    deployId: receipt?.deployId,
-    blockNumber: receipt?.blockNumber,
-    status: "refused",
-    refusal: reason,
-    summary,
-  });
-}
-
 export async function list(): Promise<JournalEntry[]> {
   return listJournal();
 }
 
-export async function mark(
-  id: string,
-  patch: Partial<Pick<JournalEntry, "status" | "deployId" | "blockNumber" | "refusal">>,
-): Promise<void> {
+export async function mark(id: string, patch: JournalPatch): Promise<void> {
   const entries = await listJournal();
   const entry = entries.find((item) => item.id === id);
   if (!entry) return;

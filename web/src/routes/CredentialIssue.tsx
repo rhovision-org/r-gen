@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { message, parseWrite } from "../lib/api";
+import { message } from "../lib/api";
 import { str, useRead } from "../lib/entity";
-import * as journal from "../lib/journal";
 import { useWallet } from "../lib/store";
+import { attempt } from "../lib/write";
 import { ErrorBox, Field, Panel } from "../components/ui";
 import type { State } from "../lib/types";
 
@@ -46,12 +46,23 @@ export default function CredentialIssue() {
         issuerUri,
         expiresAt: Number(expiresAt),
       };
-      const envelope = parseWrite<string | { uri?: string }>(
-        await client.credential_issue(JSON.stringify(payload)),
+      const result = await attempt<string | { uri?: string }>(
+        "credential",
+        `issued ${ctype}`,
+        undefined,
+        () => client.credential_issue(JSON.stringify(payload)),
+        (envelope) => ({
+          uri: typeof envelope.data === "string" ? envelope.data : envelope.data.uri,
+        }),
       );
+      if (!result.ok) {
+        setError(message(result.cause));
+        return;
+      }
       const uri =
-        typeof envelope.data === "string" ? envelope.data : envelope.data.uri;
-      await journal.fromReceipt("credential", envelope.deploy, `issued ${ctype}`, uri);
+        typeof result.envelope.data === "string"
+          ? result.envelope.data
+          : result.envelope.data.uri;
       if (uri) navigate(`/credentials/${uri}`);
     } catch (cause) {
       setError(message(cause));

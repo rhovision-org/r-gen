@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { message, parseWrite } from "../lib/api";
+import { message } from "../lib/api";
 import { useHeight } from "../lib/entity";
-import * as journal from "../lib/journal";
 import { commaList } from "../lib/format";
 import { useWallet } from "../lib/store";
+import { attempt } from "../lib/write";
 import { ErrorBox, Field, Panel } from "../components/ui";
 
 export default function ValuePropositionNew() {
@@ -77,11 +77,18 @@ export default function ValuePropositionNew() {
           n: Number(sampleN),
         },
       };
-      const envelope = parseWrite<{ id?: string; uri?: string }>(
-        await client.vp_propose(JSON.stringify(payload)),
+      const result = await attempt<{ id?: string; uri?: string }>(
+        "value",
+        "value proposition proposed",
+        undefined,
+        () => client.vp_propose(JSON.stringify(payload)),
+        (envelope) => ({ uri: envelope.data.uri ?? envelope.data.id }),
       );
-      const uri = envelope.data.uri ?? envelope.data.id;
-      await journal.fromReceipt("value", envelope.deploy, "value proposition proposed", uri);
+      if (!result.ok) {
+        setError(message(result.cause));
+        return;
+      }
+      const uri = result.envelope.data.uri ?? result.envelope.data.id;
       if (uri) navigate(`/value/${uri}`);
     } catch (cause) {
       setError(message(cause));

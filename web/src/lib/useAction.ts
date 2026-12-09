@@ -1,12 +1,14 @@
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import * as journal from "./journal";
-import { message, parseWrite, receiptOf, refusalOf } from "./api";
+import { message } from "./api";
 import type { Receipt, WriteEnvelope } from "./types";
+import { attempt } from "./write";
 
 /**
  * Run one signed write. Every outcome re-reads the entity: a refusal can still change
  * state (expiry, a failed execution receipt), so "refused" is not "nothing happened".
+ * The write is journaled before submission; an unresolved outcome stays `unknown` and is
+ * reconciled from Activity, never retried automatically.
  */
 export function useAction(kind: string, uri?: string) {
   const [busy, setBusy] = useState(false);
@@ -26,30 +28,22 @@ export function useAction(kind: string, uri?: string) {
       setRefusal(null);
       setReceipt(null);
       try {
-        const envelope = parseWrite<unknown>(await fn());
-        setReceipt(envelope.deploy);
-        await journal.fromReceipt(kind, envelope.deploy, summary, uri);
-        await Promise.all(
-          invalidate.map((key) => queryClient.invalidateQueries({ queryKey: key })),
-        );
-        return envelope;
-      } catch (cause) {
-        const refused = refusalOf(cause);
-        if (refused) {
-          setRefusal(refused.message);
-          const deploy = receiptOf(cause);
-          if (deploy) {
-            await journal.fromRefusal(kind, refused.message, summary, deploy, uri);
-          }
-          await Promise.all(
-            invalidate.map((key) => queryClient.invalidateQueries({ queryKey: key })),
-          );
+        const result = await attempt<unknown>(kind, summary, uri, fn);
+        if (result.ok) {
+          setReceipt(result.envelope.deploy);
+          return result.envelope;
+        }
+        if (result.failure?.code === "refused") {
+          setRefusal(result.failure.message);
         } else {
-          setError(message(cause));
+          setError(message(result.cause));
         }
         return null;
       } finally {
         setBusy(false);
+        await Promise.all(
+          invalidate.map((key) => queryClient.invalidateQueries({ queryKey: key })),
+        ).catch(() => undefined);
       }
     },
     [kind, uri, queryClient],

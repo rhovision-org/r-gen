@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { message, parseWrite } from "../lib/api";
+import { message } from "../lib/api";
 import { useHeight } from "../lib/entity";
-import * as journal from "../lib/journal";
 import { useWallet } from "../lib/store";
+import { attempt } from "../lib/write";
 import { ErrorBox, Field, Panel } from "../components/ui";
 
 export default function ClaimNew() {
@@ -68,11 +68,18 @@ export default function ClaimNew() {
         deadlineHeight: Number(deadline),
         commentUntilHeight: commentUntil ? Number(commentUntil) : undefined,
       };
-      const envelope = parseWrite<{ id?: string; uri?: string }>(
-        await client.claim_create(JSON.stringify(payload)),
+      const result = await attempt<{ id?: string; uri?: string }>(
+        "claim",
+        "claim created",
+        undefined,
+        () => client.claim_create(JSON.stringify(payload)),
+        (envelope) => ({ uri: envelope.data.uri ?? envelope.data.id }),
       );
-      const uri = envelope.data.uri ?? envelope.data.id;
-      await journal.fromReceipt("claim", envelope.deploy, "claim created", uri);
+      if (!result.ok) {
+        setError(message(result.cause));
+        return;
+      }
+      const uri = result.envelope.data.uri ?? result.envelope.data.id;
       if (uri) navigate(`/claims/${uri}`);
     } catch (cause) {
       setError(message(cause));

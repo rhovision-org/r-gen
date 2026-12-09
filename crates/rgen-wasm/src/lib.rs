@@ -501,23 +501,12 @@ fn js(error: impl Display) -> JsValue {
 }
 
 fn js_error(error: &SdkError) -> JsValue {
-    let (code, deploy_id) = match error {
-        SdkError::Refused { .. } => ("refused", None),
-        SdkError::DeployFailed { deploy_id, .. } => ("deploy", deploy_id.clone()),
-        SdkError::Unknown { deploy_id, .. } => ("unknown", Some(deploy_id.clone())),
-        SdkError::NoReply { deploy_id, .. } => ("unknown", Some(deploy_id.clone())),
-        SdkError::Validation(_) => ("validation", None),
-        SdkError::Decode(_) => ("decode", None),
-        SdkError::Core(_) | SdkError::Chain(_) => ("chain", None),
-        SdkError::NoKey => ("locked", None),
-        SdkError::TermTooLarge { .. } => ("term", None),
-    };
     JsValue::from_str(
         &json!({
             "ok": false,
-            "code": code,
+            "code": error.wire_code(),
             "message": error.to_string(),
-            "deployId": deploy_id
+            "deployId": error.deploy_id()
         })
         .to_string(),
     )

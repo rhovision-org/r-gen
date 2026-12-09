@@ -87,6 +87,23 @@ the Pareto ledger labels every row.
   page re-reads the entity. Every write is a real signed deploy.
 - Do not auto-retry a signed write in the browser. Record the deploy id, re-read the
   entity, and reconcile an unknown outcome with `deploy_status`.
+- Journal a write intent before submission with a stable local id; update the same row
+  with the deploy id and block when known. A timeout, 503 or unfinalised reply stays
+  `unknown`; never present it as success or invent a deploy id. A journal/IndexedDB
+  failure must not mask the write result.
+- `SdkError::wire_code` is the single browser error vocabulary: `refused` and `deploy`
+  are finalised; `unknown`, `chain` and `decode` are unresolved and must not be recorded
+  as a failed write.
+- When a network pins a genesis, verify network id, shard and genesis before signing. A
+  mismatch stops before submission. The genesis check runs at readiness, not per signature.
+- Browser tests assert finality and re-read the entity; never assert success from the UI
+  alone. Fixtures mint their own identities and assert their preconditions; a spec may not
+  reuse another spec's name, claim, credential or admission slot.
+- An acceptance run pins the frontend bytes/version, node binary/source and chain identity.
+  Missing pins exit 2; a green run applies only to the exact head, so rerun after a merge,
+  rebase or synchronization commit.
+- A retry-only pass is flaky, not green. Keep the first attempt's trace and investigate the
+  timeout; do not merely extend it. A skipped step is never a pass.
 
 ## Papers and licensing
 
