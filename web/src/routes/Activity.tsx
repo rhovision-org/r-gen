@@ -22,23 +22,25 @@ export default function Activity() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const reconcile = async (id: string, deployId: string) => {
+  const reconcile = async (id: string, deployId: string, chainIdentity?: string) => {
     if (!client) return;
+    if (!chainIdentity || client.chain_identity() !== chainIdentity) {
+      setError("This journal entry has no matching verified chain identity. Reconciliation is unavailable.");
+      return;
+    }
     setBusy(id);
     setError(null);
     try {
       const status = JSON.parse(await client.deploy_status(deployId)) as {
-        processed?: boolean;
+        finalized?: boolean;
         success?: boolean;
         status?: string;
         blockNumber?: number;
       };
       await journal.mark(id, {
-        status: status.success
-          ? "finalized"
-          : status.processed
-            ? "failed"
-            : "unknown",
+        status: status.finalized === true
+          ? status.success ? "finalized" : "failed"
+          : "unknown",
         blockNumber: status.blockNumber,
       });
       await queryClient.invalidateQueries({ queryKey: ["journal"] });
@@ -89,7 +91,7 @@ export default function Activity() {
                     <button
                       className="ghost small-button"
                       disabled={busy === entry.id}
-                      onClick={() => void reconcile(entry.id, entry.deployId!)}
+                      onClick={() => void reconcile(entry.id, entry.deployId!, entry.chainIdentity)}
                     >
                       {busy === entry.id ? "checking…" : "reconcile"}
                     </button>

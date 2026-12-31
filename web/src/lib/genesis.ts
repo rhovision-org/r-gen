@@ -1,4 +1,4 @@
-import type { NetworkProfile } from "./network";
+import { isLoopbackNode, type NetworkProfile } from "./network";
 
 const HEX64 = /^[0-9a-f]{64}$/i;
 
@@ -27,8 +27,8 @@ function assertMatch(expected: string, actual: string, shard: string): void {
 /**
  * Verify the node's genesis against the profile's pin before a write is allowed.
  *
- * A profile without a genesis pin (devnet/custom) is not checked, so its readiness does
- * no extra work. Newer nodes report a per-shard `genesisHash`; the pinned Rholo build
+ * Only an explicitly local, loopback devnet may discover its genesis. A remote
+ * profile requires a reviewed pin. Newer nodes report a per-shard `genesisHash`; the historical Rholo build
  * reports only heights, so the fallback reads block zero on the primary shard.
  *
  * This fails closed: an unverifiable pin disables writes rather than silently trusting
@@ -37,10 +37,10 @@ function assertMatch(expected: string, actual: string, shard: string): void {
 export async function verifyGenesis(
   node: string,
   profile: NetworkProfile,
-): Promise<void> {
+): Promise<string> {
   const pin = profile.genesis;
-  if (!pin) return;
-  if (!isHex64(pin)) throw new Error(`genesis pin is not a 64-hex hash: ${pin}`);
+  if (!pin && (profile.name !== "devnet" || !isLoopbackNode(node))) throw new Error("remote writes require a reviewed genesis pin");
+  if (pin && !isHex64(pin)) throw new Error(`genesis pin is not a 64-hex hash: ${pin}`);
 
   const base = node.replace(/\/+$/, "");
   let shards: unknown[] | null = null;
@@ -69,8 +69,8 @@ export async function verifyGenesis(
           `shard ${profile.shard} reported a malformed genesis hash: ${entry.genesisHash}`,
         );
       }
-      assertMatch(pin, entry.genesisHash, profile.shard);
-      return;
+      if (pin) assertMatch(pin, entry.genesisHash, profile.shard);
+      return entry.genesisHash.toLowerCase();
     }
     if (entry.primary === false) {
       throw new Error(
@@ -91,5 +91,6 @@ export async function verifyGenesis(
   if (!isHex64(block.blockHash)) {
     throw new Error("block-zero read returned no 64-hex block hash");
   }
-  assertMatch(pin, block.blockHash, profile.shard);
+  if (pin) assertMatch(pin, block.blockHash, profile.shard);
+  return block.blockHash.toLowerCase();
 }

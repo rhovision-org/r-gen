@@ -104,6 +104,17 @@ impl SdkError {
         Self::Refused { reason, code }
     }
 
+    /// An explicit node retry hint. Only read callers may use it for automatic retry.
+    pub fn read_retry_after_seconds(&self) -> Option<u64> {
+        match self {
+            SdkError::Chain(ChainError::RateLimited { retry_after, .. })
+            | SdkError::Chain(ChainError::Unavailable { retry_after, .. }) => {
+                Some(retry_after.unwrap_or(1))
+            }
+            _ => None,
+        }
+    }
+
     /// The deploy id attached to an error, when the deploy was submitted.
     pub fn deploy_id(&self) -> Option<&str> {
         match self {
@@ -144,6 +155,20 @@ pub type Result<T> = std::result::Result<T, SdkError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_hint_is_typed_without_promoting_chain_error() {
+        let error = SdkError::Chain(ChainError::RateLimited {
+            retry_after: Some(3),
+            body: "explore execution budget exhausted".into(),
+        });
+        assert_eq!(error.read_retry_after_seconds(), Some(3));
+        assert_eq!(error.wire_code(), "chain");
+        assert_eq!(
+            SdkError::Decode("missing data".into()).read_retry_after_seconds(),
+            None
+        );
+    }
 
     #[test]
     fn unresolved_deploys_stay_unknown() {

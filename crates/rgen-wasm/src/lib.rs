@@ -6,7 +6,7 @@
 use std::fmt::Display;
 
 use rcash_chain::address::eth_address_from_public_key;
-use rcash_chain::KeyPair;
+use rcash_chain::{ChainIdentity, GenesisHash, KeyPair};
 use rgen_core::requests::validate_payload;
 use rgen_core::{ComponentKey, Manifest};
 use rgen_sdk::client::{Write, WriteOutcome};
@@ -68,9 +68,13 @@ impl Rgen {
 
     /// Drop the key from memory and keep public reads available.
     pub fn lock(&mut self) -> Result<(), JsValue> {
+        let identity = self.client.chain_identity().cloned();
         self.client = Client::reader(&self.node, self.manifest.clone()).map_err(js)?;
         self.client
             .set_network(&self.shard, self.phlo_limit, self.phlo_price);
+        if let Some(identity) = identity {
+            self.client.set_chain_identity(identity).map_err(js)?;
+        }
         Ok(())
     }
 
@@ -114,6 +118,31 @@ impl Rgen {
         self.client.set_network(shard, phlo_limit, phlo_price);
     }
 
+    pub fn set_chain_identity(
+        &mut self,
+        network_id: &str,
+        shard: &str,
+        genesis: &str,
+    ) -> Result<(), JsValue> {
+        let identity = ChainIdentity::new(
+            Some(network_id.to_string()),
+            shard,
+            GenesisHash::parse_hex(genesis).map_err(js)?,
+        )
+        .map_err(js)?;
+        self.client.set_chain_identity(identity).map_err(js)
+    }
+
+    pub fn chain_identity(&self) -> Option<String> {
+        self.client
+            .chain_identity()
+            .map(|identity| serde_json::to_string(identity).expect("identity serializes"))
+    }
+
+    pub fn clear_chain_identity(&mut self) {
+        self.client.clear_chain_identity();
+    }
+
     /// Validate a payload before building a term. `kind` matches the SDK's names.
     pub fn validate_payload(
         &self,
@@ -135,16 +164,12 @@ impl Rgen {
     }
 
     pub async fn deploy_status(&self, deploy_id: &str) -> Result<String, JsValue> {
-        let status = self.client.deploy_status(deploy_id).await.map_err(js)?;
-        Ok(json!({
-            "deployId": deploy_id,
-            "status": status.status_text(),
-            "blockNumber": status.block().map(|block| block.block_number),
-            "blockHash": status.block().map(|block| block.block_hash.as_str()),
-            "processed": status.is_processed(),
-            "success": status.is_success()
-        })
-        .to_string())
+        Ok(self
+            .client
+            .reconciled_deploy_status(deploy_id)
+            .await
+            .map_err(js)?
+            .to_string())
     }
 
     pub async fn native_rev_balance(&self, address: &str) -> Result<String, JsValue> {
@@ -477,6 +502,9 @@ impl Rgen {
     fn rebuild(&mut self, key: KeyPair) -> Result<(), JsValue> {
         let mut client = Client::new(&self.node, self.manifest.clone(), key).map_err(js)?;
         client.set_network(&self.shard, self.phlo_limit, self.phlo_price);
+        if let Some(identity) = self.client.chain_identity().cloned() {
+            client.set_chain_identity(identity).map_err(js)?;
+        }
         self.client = client;
         Ok(())
     }
@@ -506,7 +534,8 @@ fn js_error(error: &SdkError) -> JsValue {
             "ok": false,
             "code": error.wire_code(),
             "message": error.to_string(),
-            "deployId": error.deploy_id()
+            "deployId": error.deploy_id(),
+            "retryAfterSeconds": error.read_retry_after_seconds()
         })
         .to_string(),
     )

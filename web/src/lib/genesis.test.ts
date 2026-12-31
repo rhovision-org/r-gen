@@ -24,10 +24,18 @@ afterEach(() => {
 });
 
 describe("verifyGenesis", () => {
-  it("does nothing when the profile has no genesis pin", async () => {
+  it("fails closed on a remote endpoint without a pin", async () => {
     const fetchMock = stubFetch();
-    await expect(verifyGenesis("http://node", DEVNET)).resolves.toBeUndefined();
+    await expect(verifyGenesis("https://localhost.attacker.test", DEVNET)).rejects.toThrow(/reviewed genesis pin/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("discovers the genesis only on an exact loopback devnet", async () => {
+    const fetchMock = stubFetch().mockResolvedValueOnce(
+      reply({ shards: [{ shardId: DEVNET.shard, primary: true, genesisHash: PIN }] }),
+    );
+    await expect(verifyGenesis("http://localhost:40403", DEVNET)).resolves.toBe(PIN);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("accepts a per-shard genesis that matches the pin", async () => {
@@ -37,7 +45,7 @@ describe("verifyGenesis", () => {
         shards: [{ shardId: profile.shard, primary: true, genesisHash: PIN }],
       }),
     );
-    await expect(verifyGenesis("http://node", profile)).resolves.toBeUndefined();
+    await expect(verifyGenesis("http://node", profile)).resolves.toBe(PIN);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/v1/shards");
   });
@@ -86,7 +94,7 @@ describe("verifyGenesis", () => {
         reply({ shards: [{ shardId: profile.shard, primary: true }] }),
       )
       .mockResolvedValueOnce(reply([{ blockNumber: 0, blockHash: PIN }]));
-    await expect(verifyGenesis("http://node", profile)).resolves.toBeUndefined();
+    await expect(verifyGenesis("http://node", profile)).resolves.toBe(PIN);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain("/api/blocks/0/0");
   });
@@ -104,7 +112,7 @@ describe("verifyGenesis", () => {
     const fetchMock = stubFetch()
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(reply({ blockNumber: 0, blockHash: PIN }));
-    await expect(verifyGenesis("http://node", profile)).resolves.toBeUndefined();
+    await expect(verifyGenesis("http://node", profile)).resolves.toBe(PIN);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

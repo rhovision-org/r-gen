@@ -22,6 +22,12 @@ describe("network profiles", () => {
     expect(profile.expectedNetworkId).toBeUndefined();
   });
 
+  it("does not treat host substrings or userinfo as a trusted local profile", () => {
+    expect(networkForNode("https://localhost.attacker.test").name).toBe("custom");
+    expect(networkForNode("https://127.0.0.1@evil.test").name).toBe("custom");
+    expect(networkForNode("https://testnet.rhobot.net.attacker.test").name).toBe("custom");
+  });
+
   it("accepts only registry URIs", () => {
     expect(isRhoUri("rho:id:abc123")).toBe(true);
     expect(isRhoUri("https://example.com")).toBe(false);

@@ -1,4 +1,4 @@
-import type { Catalogue, CatalogueEntry } from "./types";
+import type { Catalogue, CatalogueEntry, State } from "./types";
 
 /**
  * The catalogue is a list of real on-chain URIs produced by `harness/demo_seed.py`.
@@ -22,4 +22,11 @@ export async function loadCatalogue(
     throw new Error("catalogue belongs to a different Root deployment");
   }
   return catalogue.entries ?? catalogue.entities ?? [];
+}
+
+/** Unavailable observations are not evidence of absence or a current status. */
+export function catalogueStatus(kind: string, data: State | undefined, failed: boolean): string | undefined {
+  if (failed) return "unavailable";
+  if (typeof data?.status === "string") return data.status;
+  return data && kind === "provenance" ? "append-only" : undefined;
 }

@@ -1,5 +1,7 @@
 # Public testnet
 
+> **Historical campaign:** the genesis and manifests described below are retired. The reviewed current D-1 chain identity is recorded separately in `configs/testnet-d1.json`. The current chain has no r-gen Root or installation asserted by this document; never reuse the historical manifest, operation cache or key files.
+
 The public rholo testnet is a disposable, no-value chain. It is useful for showing the web
 client away from a laptop devnet; it is not a production network and it is not an audit.
 

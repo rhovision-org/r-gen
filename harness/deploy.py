@@ -113,11 +113,15 @@ def deploy(term: str, secret: str, phlo_limit: int = PHLO_LIMIT,
         return receipt["deployId"]
     vabn = height() if valid_after is None else valid_after
     path = write_term(term)
+    # The hosted current-D1 fixture supplies its independently checked loopback pin.
+    # Legacy detached local harnesses do not silently change their pinned runtime.
+    genesis = os.environ.get("RGEN_GENESIS")
+    domain = ["--genesis-hash", genesis] if genesis else []
     proc = docker_exec([
         "rnode", "--grpc-host", "localhost", "deploy",
         "--phlo-limit", str(phlo_limit), "--phlo-price", str(phlo_price),
         "--private-key", secret, "--shard-id", SHARD,
-        "--valid-after-block-number", str(vabn), path,
+        "--valid-after-block-number", str(vabn), *domain, path,
     ])
     out = (proc.stdout or "") + (proc.stderr or "")
     match = DEPLOY_RE.search(out)
