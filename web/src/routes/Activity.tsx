@@ -36,12 +36,14 @@ export default function Activity() {
         success?: boolean;
         status?: string;
         blockNumber?: number;
+        reason?: string | null;
       };
       await journal.mark(id, {
         status: status.finalized === true
           ? status.success ? "finalized" : "failed"
           : "unknown",
         blockNumber: status.blockNumber,
+        refusal: status.reason ?? undefined,
       });
       await queryClient.invalidateQueries({ queryKey: ["journal"] });
     } catch (cause) {

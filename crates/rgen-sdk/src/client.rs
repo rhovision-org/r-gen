@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use rcash_chain::node::pool::{DiscoveryMode, PoolOptions};
 use rcash_chain::node::{DeployStatus, NodeClient};
 use rcash_chain::rho_expr::RhoValue;
-use rcash_chain::{ChainIdentity, KeyPair, SigningPolicy};
+use rcash_chain::{ChainError, ChainIdentity, KeyPair, SigningPolicy};
 use rcash_sdk::Client as RcashClient;
 
 use rgen_core::{ComponentKey, Manifest, RegistryUri};
@@ -195,36 +195,80 @@ impl Client {
     }
 
     /// Reconcile only against verified, finalized inclusion on the pinned chain.
+    ///
+    /// A deploy that a finalized merge rejected is final and failed: its effect did not
+    /// happen and the same signed bytes can never be included. Any other failed check
+    /// leaves the outcome unsettled and says why in `reason`.
     pub async fn reconciled_deploy_status(&self, deploy_id: &str) -> Result<serde_json::Value> {
         let status = self.deploy_status(deploy_id).await?;
-        let inclusion = if let Some(identity) = self.chain_identity() {
-            if status.is_processed() {
-                self.node()
-                    .verify_inclusion(
-                        deploy_id,
-                        &status,
-                        Some(identity),
-                        rcash_chain::poll::PollPolicy::default(),
-                    )
-                    .await
-                    .ok()
-            } else {
-                None
+        let mut inclusion = None;
+        let mut rejected = false;
+        let mut reason = None;
+        if let Some(identity) = self.chain_identity().filter(|_| status.is_processed()) {
+            let policy = rcash_chain::poll::PollPolicy::default();
+            match self
+                .node()
+                .verify_inclusion(deploy_id, &status, Some(identity), policy)
+                .await
+            {
+                Ok(verified) => inclusion = Some(verified),
+                Err(error @ ChainError::MergeRejected { .. }) => {
+                    match self.rejection_is_final(deploy_id, &status, identity).await {
+                        Ok(true) => {
+                            rejected = true;
+                            reason = Some(format!("a merge rejected it: {error}"));
+                        }
+                        Ok(false) => {
+                            reason = Some(format!("not final yet: {error}"));
+                        }
+                        Err(check) => reason = Some(check.to_string()),
+                    }
+                }
+                Err(error) => reason = Some(error.to_string()),
             }
-        } else {
-            None
-        };
+        }
         let success = status.is_success() && inclusion.as_ref().is_some_and(|i| !i.errored);
-        let finalized = success || inclusion.as_ref().is_some_and(|i| i.errored);
+        let finalized = success || rejected || inclusion.as_ref().is_some_and(|i| i.errored);
+        let rejecting = status.block().filter(|_| rejected);
         Ok(serde_json::json!({
             "deployId": deploy_id,
             "status": status.status_text(),
-            "blockNumber": inclusion.as_ref().map(|i| i.block_number),
-            "blockHash": inclusion.as_ref().map(|i| i.block_hash.as_str()),
+            "blockNumber": inclusion.as_ref().map(|i| i.block_number)
+                .or(rejecting.map(|b| b.block_number)),
+            "blockHash": inclusion.as_ref().map(|i| i.block_hash.as_str())
+                .or(rejecting.map(|b| b.block_hash.as_str())),
             "processed": status.is_processed(),
             "finalized": finalized,
             "success": success,
+            "rejected": rejected,
+            "reason": reason,
         }))
+    }
+
+    /// `verify_inclusion` reports a merge rejection before it checks finality, and a block
+    /// that is not final can still be dropped. Check finality, then the pinned identity, on
+    /// the node the write was bound to.
+    async fn rejection_is_final(
+        &self,
+        deploy_id: &str,
+        status: &DeployStatus,
+        identity: &ChainIdentity,
+    ) -> Result<bool> {
+        let Some(block) = status.block() else {
+            return Ok(false);
+        };
+        let base = self.node().write_base_for(deploy_id);
+        if !self
+            .node()
+            .is_finalized_on(&base, &block.block_hash)
+            .await?
+        {
+            return Ok(false);
+        }
+        self.node()
+            .verify_identity_on(&base, identity, None)
+            .await?;
+        Ok(true)
     }
 
     /// Native REV balance for an address. Free read; the reply is a bare integer.
@@ -404,7 +448,11 @@ pub fn reply_uri(value: &serde_json::Value) -> Option<&str> {
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+    use rcash_chain::node::transport::{HttpRequest, HttpResponse, Transport};
     use rcash_chain::GenesisHash;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
 
     fn client() -> Client {
         Client::reader(
@@ -467,5 +515,107 @@ mod identity_tests {
         client.set_chain_identity(identity("/other", "cd")).unwrap();
         client.clear_chain_identity();
         assert!(client.require_identity().is_err());
+    }
+
+    /// A node that processed `dep1` in block `beef` and answers as given.
+    struct Reconciling {
+        rejected: bool,
+        finalized: bool,
+        genesis: &'static str,
+    }
+
+    type Reply = std::result::Result<HttpResponse, ChainError>;
+
+    impl Transport for Reconciling {
+        // The desugared `#[async_trait(?Send)]` signature, so tests need no new dependency.
+        fn send<'a, 'f>(&'a self, request: HttpRequest) -> Pin<Box<dyn Future<Output = Reply> + 'f>>
+        where
+            'a: 'f,
+            Self: 'f,
+        {
+            Box::pin(std::future::ready(self.reply(&request.url)))
+        }
+    }
+
+    impl Reconciling {
+        fn reply(&self, url: &str) -> Reply {
+            let body = if url.contains("/api/v1/deploy-status/") {
+                serde_json::json!({"ProcessedWithSuccess": {"deployResult": [], "block": {
+                    "blockHash": "beef", "blockNumber": 7, "shardId": "/root", "timestamp": 0}}})
+            } else if url.contains("/api/v1/block/") {
+                let rejected: &[&str] = if self.rejected { &["dep1"] } else { &[] };
+                serde_json::json!({"blockInfo": {"blockHash": "beef", "blockNumber": 7,
+                    "shardId": "/root", "rejectedDeploys": rejected},
+                    "deploys": [{"sig": "dep1", "errored": false, "systemDeployError": ""}]})
+            } else if url.contains("/api/is-finalized/") {
+                serde_json::json!(self.finalized)
+            } else if url.ends_with("/api/v1/status") {
+                serde_json::json!({"address": "aa", "networkId": "fixture", "shardId": "/root",
+                    "latestBlockNumber": 10, "minPhloPrice": 1, "proposer": true,
+                    "acceptsDeploys": true})
+            } else if url.ends_with("/api/v1/shards") {
+                serde_json::json!({"primaryShard": "/root", "shardCount": 1, "shards": [{
+                    "shardId": "/root", "primary": true, "latestBlockNumber": 10,
+                    "genesisHash": self.genesis.repeat(32)}]})
+            } else {
+                return Err(ChainError::Transport(format!("unexpected {url}")));
+            };
+            Ok(HttpResponse {
+                status: 200,
+                body: body.to_string(),
+                retry_after: None,
+            })
+        }
+    }
+
+    async fn reconcile(
+        rejected: bool,
+        finalized: bool,
+        genesis: &'static str,
+    ) -> serde_json::Value {
+        let node = NodeClient::with_transport(
+            "http://node:40403",
+            Arc::new(Reconciling {
+                rejected,
+                finalized,
+                genesis,
+            }),
+        )
+        .unwrap();
+        node.set_discovery(DiscoveryMode::Disabled);
+        let mut client =
+            Client::with_node(node, client().manifest, None, "/root", 8_000_000, 1).unwrap();
+        client.set_chain_identity(identity("/root", "ab")).unwrap();
+        client.reconciled_deploy_status("dep1").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_finalized_merge_rejection_is_a_final_failure() {
+        let out = reconcile(true, true, "ab").await;
+        assert_eq!(out["finalized"], true, "{out}");
+        assert_eq!(out["success"], false);
+        assert_eq!(out["rejected"], true);
+        assert_eq!(out["blockNumber"], 7);
+        assert!(out["reason"].as_str().unwrap().contains("rejectedDeploys"));
+    }
+
+    #[tokio::test]
+    async fn a_rejection_that_is_not_final_or_not_on_the_pinned_chain_stays_unsettled() {
+        for (finalized, genesis, why) in [(false, "ab", "not final"), (true, "cd", "genesis")] {
+            let out = reconcile(true, finalized, genesis).await;
+            assert_eq!(out["finalized"], false, "{out}");
+            assert_eq!(out["success"], false);
+            assert_eq!(out["rejected"], false);
+            assert!(out["reason"].as_str().unwrap().contains(why), "{out}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verified_inclusion_is_still_a_success_without_a_reason() {
+        let out = reconcile(false, true, "ab").await;
+        assert_eq!(out["finalized"], true, "{out}");
+        assert_eq!(out["success"], true);
+        assert_eq!(out["rejected"], false);
+        assert!(out["reason"].is_null());
     }
 }
