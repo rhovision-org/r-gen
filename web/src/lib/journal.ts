@@ -1,5 +1,6 @@
 import { addJournal, listJournal } from "./db";
 import type { JournalEntry } from "./types";
+import { useWallet } from "./store";
 
 export type { JournalEntry };
 
@@ -9,7 +10,8 @@ export type { JournalEntry };
  * arrives. The returned id is stable across a reload.
  */
 export function begin(kind: string, summary: string, uri?: string): Promise<string> {
-  return record({ kind, uri, status: "unknown", summary });
+  const chainIdentity = useWallet.getState().client?.chain_identity();
+  return record({ kind, uri, status: "unknown", summary, chainIdentity });
 }
 
 export type JournalPatch = Partial<

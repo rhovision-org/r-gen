@@ -14,5 +14,5 @@
   "state": ".testnet/install.json",
   "manifest": "deployments/testnet.json",
   "nodeBuildObserved": "0a1e02362a7c34e474e068ffd47469c8d4be707a",
-  "notes": "Disposable, no-value public testnet. Re-check the identity before every campaign; a reset invalidates the manifest and all keys. Deploys require --allow-live."
+  "notes": "RETIRED historical genesis; preserved for historical evidence only. Do not use this profile or its keys/manifests for current Testnet. See configs/testnet-d1.json for the reviewed current chain identity (no deployment asserted)."
 }

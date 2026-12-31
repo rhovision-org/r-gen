@@ -17,6 +17,8 @@ function fakeClient() {
       }),
     ),
     resolve_all: vi.fn(async () => JSON.stringify({})),
+    set_chain_identity: vi.fn(),
+    clear_chain_identity: vi.fn(),
   };
 }
 
@@ -39,12 +41,13 @@ describe("readiness", () => {
   it("verifies the pinned genesis before resolving the contracts", async () => {
     const client = fakeClient();
     installClient(client);
-    vi.mocked(verifyGenesis).mockResolvedValue(undefined);
+    vi.mocked(verifyGenesis).mockResolvedValue(TESTNET.genesis!);
 
     await useWallet.getState().refreshReadiness();
 
     expect(verifyGenesis).toHaveBeenCalledWith(TESTNET.node, TESTNET);
     expect(client.resolve_all).toHaveBeenCalled();
+    expect(client.set_chain_identity).toHaveBeenCalledWith(TESTNET.expectedNetworkId, TESTNET.shard, TESTNET.genesis);
     expect(useWallet.getState().readiness.state).toBe("ready");
   });
 
@@ -61,6 +64,8 @@ describe("readiness", () => {
     expect(readiness.state).toBe("error");
     expect(readiness.error).toMatch(/genesis mismatch/);
     expect(client.resolve_all).not.toHaveBeenCalled();
+    expect(client.set_chain_identity).not.toHaveBeenCalled();
+    expect(client.clear_chain_identity).toHaveBeenCalled();
     expect(useWallet.getState().writesReady()).toBe(false);
   });
 });

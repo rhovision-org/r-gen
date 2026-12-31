@@ -155,47 +155,61 @@ pub async fn explore_value(client: &RcashClient, term: &str) -> Result<(RhoValue
 
 /// Sign, submit and wait for a deploy. Returns the receipt even when it carries no reply.
 pub async fn deploy_receipt(client: &RcashClient, term: &str) -> Result<DeployReceipt> {
+    if client.signing_policy().identity().is_none() {
+        return Err(SdkError::Validation(
+            "writes require a trusted chain identity".into(),
+        ));
+    }
     check_project_size(term)?;
     let outcome = client.deploy_term(term).await?;
+    receipt_from_outcome(term, outcome)
+}
+
+/// A status assertion is not evidence of finalized non-rejected inclusion.
+pub(crate) fn receipt_from_outcome(
+    term: &str,
+    outcome: rcash_sdk::DeployOutcome,
+) -> Result<DeployReceipt> {
     let status_text = outcome.status.status_text();
-    let block_hash = outcome.status.block().map(|block| block.block_hash.clone());
-    let block_number = outcome
-        .status
-        .block()
-        .map(|block| block.block_number)
-        .unwrap_or_default();
-    if !outcome.finalized {
+    let Some(inclusion) = outcome
+        .inclusion
+        .as_ref()
+        .filter(|inclusion| outcome.finalized && inclusion.genesis_hash.is_some())
+    else {
+        return Err(SdkError::Unknown {
+            deploy_id: outcome.deploy_id,
+            last: status_text,
+        });
+    };
+    if !outcome.is_success() {
+        if inclusion.errored {
+            return Err(SdkError::DeployFailed {
+                error: match &outcome.status {
+                    DeployStatus::ProcessedWithError { deploy_error, .. } => deploy_error.clone(),
+                    _ => inclusion
+                        .system_deploy_error
+                        .clone()
+                        .unwrap_or_else(|| "verified deploy error".into()),
+                },
+                block_hash: Some(inclusion.block_hash.clone()),
+                deploy_id: Some(outcome.deploy_id),
+            });
+        }
         return Err(SdkError::Unknown {
             deploy_id: outcome.deploy_id,
             last: status_text,
         });
     }
-    let reply = match &outcome.status {
-        DeployStatus::ProcessedWithSuccess { deploy_result, .. } => {
-            deploy_result.first().map(RhoValue::decode).transpose()?
-        }
-        DeployStatus::ProcessedWithError {
-            deploy_error,
-            block,
-        } => {
-            return Err(SdkError::DeployFailed {
-                error: deploy_error.clone(),
-                block_hash: Some(block.block_hash.clone()),
-                deploy_id: Some(outcome.deploy_id),
-            })
-        }
-        DeployStatus::NotProcessed { status } => {
-            return Err(SdkError::Unknown {
-                deploy_id: outcome.deploy_id,
-                last: status.clone(),
-            })
-        }
-    };
+    let reply = outcome
+        .result()
+        .and_then(|values| values.first())
+        .map(RhoValue::decode)
+        .transpose()?;
     Ok(DeployReceipt {
         deploy_id: outcome.deploy_id,
         finalized: true,
-        block_hash,
-        block_number,
+        block_hash: Some(inclusion.block_hash.clone()),
+        block_number: inclusion.block_number,
         term_bytes: term.len(),
         status_text,
         reply,
@@ -223,6 +237,49 @@ pub fn decode_reply_or_refusal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provisional_success_is_not_a_receipt() {
+        use rcash_chain::node::{BlockInfo, VerifiedInclusion};
+        let status = DeployStatus::ProcessedWithSuccess {
+            deploy_result: vec![],
+            block: BlockInfo {
+                block_hash: "aa".into(),
+                block_number: 3,
+                shard_id: "/root".into(),
+                timestamp: 0,
+            },
+        };
+        let mut outcome = rcash_sdk::DeployOutcome {
+            deploy_id: "sig".into(),
+            status,
+            finalized: true,
+            inclusion: None,
+        };
+        assert!(matches!(
+            receipt_from_outcome("Nil", outcome.clone()),
+            Err(SdkError::Unknown { .. })
+        ));
+        outcome.inclusion = Some(VerifiedInclusion {
+            block_hash: "aa".into(),
+            block_number: 3,
+            shard_id: "/root".into(),
+            genesis_hash: Some(rcash_chain::GenesisHash::parse_hex(&"ab".repeat(32)).unwrap()),
+            errored: false,
+            system_deploy_error: None,
+        });
+        assert_eq!(
+            receipt_from_outcome("Nil", outcome.clone())
+                .unwrap()
+                .block_number,
+            3
+        );
+        outcome.inclusion.as_mut().unwrap().errored = true;
+        assert!(matches!(
+            receipt_from_outcome("Nil", outcome),
+            Err(SdkError::DeployFailed { .. })
+        ));
+    }
 
     fn uri() -> RegistryUri {
         RegistryUri::new("rho:id:abc123").unwrap()

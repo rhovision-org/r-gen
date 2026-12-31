@@ -1,0 +1,86 @@
+name: Devnet qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/devnet.yml'
+      - 'tools/ci_devnet_rust.sh'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/rgen-sdk/**'
+      - 'crates/rgen-cli/**'
+      - 'crates/rgen-wasm/**'
+      - 'web/src/lib/genesis.ts'
+      - 'web/src/lib/store.ts'
+      - 'harness/deploy.py'
+      - 'tools/ci_devnet_identity.py'
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
+
+jobs:
+  devnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: rhovision-org/rholo
+          ref: 54bcb4c041f63dd7fbd5042de56acbf610bf3f8d
+          path: rnode-rust
+      - name: Install isolated pinned Rust toolchain
+        run: bash tools/ci_devnet_rust.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make venv-ci PY=.venv/bin/python
+      - run: cargo build -p rgen-cli
+      - name: Build the pinned disposable Rholo image
+        run: |
+          test "$(git -C rnode-rust rev-parse HEAD)" = "54bcb4c041f63dd7fbd5042de56acbf610bf3f8d"
+          RHOLO_DIR="$PWD/rnode-rust" make devnet-image
+          docker image inspect rnode:local --format '{{.Id}}'
+      - name: Bind disposable port publishing to runner loopback
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("rnode-rust/tools/devnet.sh")
+          s = p.read_text()
+          for host, port in [("http_host", 40403), ("grpc_host", 40401), ("admin_host", 40405)]:
+              old = "-p ${" + host + "}:" + str(port)
+              assert s.count(old) == 1, old
+              s = s.replace(old, "-p 127.0.0.1:${" + host + "}:" + str(port))
+          p.write_text(s)
+          PY
+          git -C rnode-rust diff --check
+          git -C rnode-rust diff -- tools/devnet.sh
+      - name: Start disposable current D-1 chain and independently pin identity
+        run: |
+          DEVNET_PREFIX=rgen DEVNET_NODE_MEMORY=8g RHOLO_DIR=$PWD/rnode-rust \
+            make devnet-up PY=.venv/bin/python
+          python3 tools/ci_devnet_identity.py >> "$GITHUB_ENV"
+      # A literal block preserves shell continuations; a plain YAML scalar
+      # folds newlines into spaces, turning "\ make" into a command named " make".
+      - run: |
+          DEVNET_PREFIX=rgen DEVNET_NODE_MEMORY=8g RHOLO_DIR=$PWD/rnode-rust \
+            make keys install devnet-verify unit-all demo-seed demo-verify \
+              demo-azoth demo-azoth-verify \
+              redteam redteam-capabilities probe-deploy-semantics PY=.venv/bin/python
+        env:
+          RGEN_EXPECT: fixed
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: taiki-e/install-action@wasm-pack
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: npm ci --prefix web
+      - run: npm --prefix web run build
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npm run test:e2e
+        working-directory: web
+        env:
+          RGEN_E2E: "1"
+          RGEN_E2E_JOURNEY: "1"

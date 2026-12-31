@@ -11,7 +11,7 @@ mkdirSync(publicDir, { recursive: true });
 
 for (const [source, target] of [
   ["deployments/devnet.json", "devnet.json"],
-  ["deployments/testnet.json", "testnet.json"],
+  ["deployments/testnet-d1.json", "testnet-d1.json"],
   ["deployments/catalogue.json", "catalogue.json"],
 ]) {
   const from = resolve(repo, source);

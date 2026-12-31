@@ -72,6 +72,7 @@ export interface JournalEntry {
   related?: string;
   opId?: string;
   deployId?: string;
+  chainIdentity?: string;
   blockNumber?: number;
   status:
     | "submitted"

@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use rcash_chain::node::pool::{DiscoveryMode, PoolOptions};
 use rcash_chain::node::{DeployStatus, NodeClient};
 use rcash_chain::rho_expr::RhoValue;
-use rcash_chain::KeyPair;
+use rcash_chain::{ChainIdentity, KeyPair, SigningPolicy};
 use rcash_sdk::Client as RcashClient;
 
 use rgen_core::{ComponentKey, Manifest, RegistryUri};
@@ -127,6 +127,32 @@ impl Client {
         self.phlo_price = phlo_price;
     }
 
+    /// Bind writes to a trusted identity. A shard change invalidates this pin.
+    pub fn set_chain_identity(&mut self, identity: ChainIdentity) -> Result<()> {
+        if identity.shard_id != self.shard || identity.network_id.is_none() {
+            return Err(SdkError::Validation(
+                "chain identity requires the selected shard and a network id".into(),
+            ));
+        }
+        self.inner.set_network_identity(identity);
+        Ok(())
+    }
+
+    pub fn chain_identity(&self) -> Option<&ChainIdentity> {
+        self.inner.signing_policy().identity()
+    }
+
+    pub fn clear_chain_identity(&mut self) {
+        self.inner
+            .set_signing_policy(SigningPolicy::DomainV1 { expected: None });
+    }
+
+    fn require_identity(&self) -> Result<&ChainIdentity> {
+        self.chain_identity().ok_or_else(|| {
+            SdkError::Validation("writes require an explicit network, shard and genesis pin".into())
+        })
+    }
+
     pub fn key(&self) -> Option<&KeyPair> {
         self.inner.key()
     }
@@ -166,6 +192,39 @@ impl Client {
     /// The node's view of a deploy. Used to reconcile a journal entry.
     pub async fn deploy_status(&self, deploy_id: &str) -> Result<DeployStatus> {
         Ok(self.inner.node().deploy_status(deploy_id).await?)
+    }
+
+    /// Reconcile only against verified, finalized inclusion on the pinned chain.
+    pub async fn reconciled_deploy_status(&self, deploy_id: &str) -> Result<serde_json::Value> {
+        let status = self.deploy_status(deploy_id).await?;
+        let inclusion = if let Some(identity) = self.chain_identity() {
+            if status.is_processed() {
+                self.node()
+                    .verify_inclusion(
+                        deploy_id,
+                        &status,
+                        Some(identity),
+                        rcash_chain::poll::PollPolicy::default(),
+                    )
+                    .await
+                    .ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let success = status.is_success() && inclusion.as_ref().is_some_and(|i| !i.errored);
+        let finalized = success || inclusion.as_ref().is_some_and(|i| i.errored);
+        Ok(serde_json::json!({
+            "deployId": deploy_id,
+            "status": status.status_text(),
+            "blockNumber": inclusion.as_ref().map(|i| i.block_number),
+            "blockHash": inclusion.as_ref().map(|i| i.block_hash.as_str()),
+            "processed": status.is_processed(),
+            "finalized": finalized,
+            "success": success,
+        }))
     }
 
     /// Native REV balance for an address. Free read; the reply is a bare integer.
@@ -275,6 +334,7 @@ impl Client {
 
     /// Submit a fully-built signed term.
     pub async fn write_term(&self, term: &str) -> Result<WriteOutcome<serde_json::Value>> {
+        self.require_identity()?;
         let receipt = wire::deploy_receipt(&self.inner, term).await?;
         let reply = receipt.reply.clone().ok_or_else(|| SdkError::NoReply {
             deploy_id: receipt.deploy_id.clone(),
@@ -297,6 +357,7 @@ impl Client {
     /// Deploy a raw term and return its receipt. Native-only op-cache support is in
     /// `write_term_cached`.
     pub async fn deploy_term(&self, term: &str) -> Result<DeployReceipt> {
+        self.require_identity()?;
         wire::deploy_receipt(&self.inner, term).await
     }
 
@@ -308,8 +369,9 @@ impl Client {
         op: &str,
         cache_dir: &std::path::Path,
     ) -> Result<DeployReceipt> {
+        self.require_identity()?;
         let outcome = self.inner.deploy_term_cached(term, op, cache_dir).await?;
-        receipt_from_outcome(term, outcome)
+        wire::receipt_from_outcome(term, outcome)
     }
 
     /// Change the phlo limit for one deploy. Returns the previous limit.
@@ -331,57 +393,79 @@ fn node_client(node: &str, shard: &str) -> Result<NodeClient> {
     Ok(NodeClient::new_with_options(node, options)?)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn receipt_from_outcome(term: &str, outcome: rcash_sdk::DeployOutcome) -> Result<DeployReceipt> {
-    let status_text = outcome.status.status_text();
-    let block_hash = outcome.status.block().map(|block| block.block_hash.clone());
-    let block_number = outcome
-        .status
-        .block()
-        .map(|block| block.block_number)
-        .unwrap_or_default();
-    if !outcome.finalized {
-        return Err(SdkError::Unknown {
-            deploy_id: outcome.deploy_id,
-            last: status_text,
-        });
-    }
-    let reply = match &outcome.status {
-        DeployStatus::ProcessedWithSuccess { deploy_result, .. } => {
-            deploy_result.first().map(RhoValue::decode).transpose()?
-        }
-        DeployStatus::ProcessedWithError {
-            deploy_error,
-            block,
-        } => {
-            return Err(SdkError::DeployFailed {
-                error: deploy_error.clone(),
-                block_hash: Some(block.block_hash.clone()),
-                deploy_id: Some(outcome.deploy_id),
-            })
-        }
-        DeployStatus::NotProcessed { status } => {
-            return Err(SdkError::Unknown {
-                deploy_id: outcome.deploy_id,
-                last: status.clone(),
-            })
-        }
-    };
-    Ok(DeployReceipt {
-        deploy_id: outcome.deploy_id,
-        finalized: true,
-        block_hash,
-        block_number,
-        term_bytes: term.len(),
-        status_text,
-        reply,
-    })
-}
-
 /// A convenience for the `(true, uri)` factory replies.
 pub fn reply_uri(value: &serde_json::Value) -> Option<&str> {
     value
         .get("uri")
         .and_then(serde_json::Value::as_str)
         .or_else(|| value.as_str())
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use rcash_chain::GenesisHash;
+
+    fn client() -> Client {
+        Client::reader(
+            "http://127.0.0.1:1",
+            Manifest::from_json(r#"{"root_uri":"rho:id:abc123"}"#).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn identity(shard: &str, byte: &str) -> ChainIdentity {
+        ChainIdentity::new(
+            Some("fixture".into()),
+            shard,
+            GenesisHash::parse_hex(&byte.repeat(32)).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn no_pin_prevents_writes_before_network_io() {
+        let client = client();
+        assert!(matches!(
+            client.deploy_term("Nil").await,
+            Err(SdkError::Validation(_))
+        ));
+        assert!(matches!(
+            client.write_term("Nil").await,
+            Err(SdkError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn identical_term_is_bound_to_genesis_and_never_legacy() {
+        let manifest = Manifest::from_json(r#"{"root_uri":"rho:id:abc123"}"#).unwrap();
+        let key = KeyPair::from_secret_bytes(&[7u8; 32]).unwrap();
+        let mut client = Client::new("http://127.0.0.1:1", manifest, key).unwrap();
+        assert!(client.inner.sign_term("Nil", 1).is_err());
+        client.set_chain_identity(identity("/root", "ab")).unwrap();
+        let first = client.inner.sign_term("Nil", 1).unwrap();
+        client.set_chain_identity(identity("/root", "cd")).unwrap();
+        let second = client.inner.sign_term("Nil", 1).unwrap();
+        assert_ne!(first.deploy_id, second.deploy_id);
+        assert_ne!(
+            second.deploy_id,
+            client.inner.sign_term_legacy("Nil", 1).unwrap().deploy_id
+        );
+    }
+
+    #[test]
+    fn explicit_pin_survives_phlo_change_but_not_shard_change() {
+        let mut client = client();
+        let original = identity("/root", "ab");
+        assert!(client.set_chain_identity(identity("/other", "ab")).is_err());
+        client.set_chain_identity(original.clone()).unwrap();
+        client.set_phlo_limit(9_000_000);
+        assert_eq!(client.chain_identity(), Some(&original));
+        client.set_network("/other", 8_000_000, 1);
+        assert!(client.chain_identity().is_none());
+        assert!(client.require_identity().is_err());
+        client.set_chain_identity(identity("/other", "cd")).unwrap();
+        client.clear_chain_identity();
+        assert!(client.require_identity().is_err());
+    }
 }

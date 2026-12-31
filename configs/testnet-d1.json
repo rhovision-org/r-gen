@@ -1,0 +1,8 @@
+{
+  "networkId": "testnet-b8ff68fc33437e42",
+  "shardId": "/testnet",
+  "genesisBlockHash": "b8ff68fc33437e42528a340d8e69b13ccc4fc6be25b6bb8848362d7e77e38919",
+  "node": "https://testnet.rhobot.net",
+  "manifest": "deployments/testnet-d1.json",
+  "notes": "Reviewed current D-1 chain identity only. No contract installation, Root URI, funding, or historical key reuse is asserted."
+}

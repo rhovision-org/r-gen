@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use rcash_chain::keystore::DevnetKeys;
+use rcash_chain::{ChainIdentity, GenesisHash};
 use rgen_core::{payload::admin_payload, risk, token, ComponentKey, Manifest, UNIT_MINT};
 use rgen_sdk::{Client, NodeReader};
 
@@ -50,6 +51,10 @@ struct Cli {
     keys: PathBuf,
     #[arg(long, env = "RGEN_SHARD", default_value = "/root", global = true)]
     shard: String,
+    #[arg(long, env = "RGEN_NETWORK_ID", global = true)]
+    network_id: Option<String>,
+    #[arg(long, env = "RGEN_GENESIS", global = true)]
+    genesis: Option<String>,
     #[arg(
         long,
         env = "RGEN_PHLO_LIMIT",
@@ -504,10 +509,26 @@ fn is_live(node: &str) -> bool {
     LIVE_HINTS.iter().any(|hint| node.contains(hint))
 }
 
+fn explicit_identity(cli: &Cli) -> ChainIdentity {
+    let network = cli
+        .network_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| fail("writes require --network-id or RGEN_NETWORK_ID"));
+    let genesis = cli
+        .genesis
+        .as_deref()
+        .unwrap_or_else(|| fail("writes require --genesis or RGEN_GENESIS"));
+    let hash = GenesisHash::parse_hex(genesis).unwrap_or_else(|e| fail(&e.to_string()));
+    ChainIdentity::new(Some(network), cli.shard.clone(), hash)
+        .unwrap_or_else(|e| fail(&e.to_string()))
+}
+
 async fn deploy(cli: &Cli, file: &Path, op: Option<&str>, op_cache: &Path, allow_live: bool) {
     if is_live(&cli.node) && !allow_live {
         fail("this looks like a live rhobot endpoint; pass --allow-live to deploy");
     }
+    let identity = explicit_identity(cli);
     let term = if file == Path::new("-") {
         let mut buffer = String::new();
         if let Err(error) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer) {
@@ -540,10 +561,13 @@ async fn deploy(cli: &Cli, file: &Path, op: Option<&str>, op_cache: &Path, allow
         Err(error) => fail(&error.to_string()),
     };
     let manifest = load_manifest(&cli.manifest);
-    let client = match Client::new(&cli.node, manifest, key) {
+    let mut client = match Client::new(&cli.node, manifest, key) {
         Ok(client) => client.with_network(&cli.shard, cli.phlo_limit, cli.phlo_price),
         Err(error) => fail(&error.to_string()),
     };
+    client
+        .set_chain_identity(identity)
+        .unwrap_or_else(|e| fail(&e.to_string()));
     let receipt = match op {
         Some(op) => client.deploy_term_cached(&term, op, op_cache).await,
         None => client.deploy_term(&term).await,
@@ -596,30 +620,17 @@ fn validate_payload(kind: &str, file: &Path, at_height: i64, json: bool) {
 
 async fn deploy_status(cli: &Cli, deploy_id: &str) {
     let manifest = load_manifest(&cli.manifest);
-    let client = match Client::reader(&cli.node, manifest) {
+    let mut client = match Client::reader(&cli.node, manifest) {
         Ok(client) => client.with_network(&cli.shard, cli.phlo_limit, cli.phlo_price),
         Err(error) => fail(&error.to_string()),
     };
-    match client.deploy_status(deploy_id).await {
-        Ok(status) => {
-            let output = serde_json::json!({
-                "deployId": deploy_id,
-                "status": status.status_text(),
-                "blockNumber": status.block().map(|block| block.block_number),
-                "blockHash": status.block().map(|block| block.block_hash.as_str()),
-                "processed": status.is_processed(),
-                "success": status.is_success()
-            });
-            if cli.json {
-                print_json(output);
-            } else {
-                println!(
-                    "deploy={deploy_id} status={} block={:?}",
-                    status.status_text(),
-                    status.block().map(|block| block.block_number)
-                );
-            }
-        }
+    if cli.network_id.is_some() || cli.genesis.is_some() {
+        client
+            .set_chain_identity(explicit_identity(cli))
+            .unwrap_or_else(|e| fail(&e.to_string()));
+    }
+    match client.reconciled_deploy_status(deploy_id).await {
+        Ok(output) => print_json(output),
         Err(error) => fail(&error.to_string()),
     }
 }

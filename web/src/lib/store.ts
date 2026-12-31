@@ -19,6 +19,7 @@ export type WalletStatus = "idle" | "loading" | "locked" | "unlocked" | "error";
 export interface Readiness {
   state: "idle" | "checking" | "ready" | "error";
   networkId?: string;
+  genesis?: string;
   shard?: string;
   root?: string;
   components?: Record<string, { uri: string; version: number }>;
@@ -184,17 +185,19 @@ export const useWallet = create<WalletState>((set, get) => ({
   refreshReadiness: async () => {
     const client = get().client;
     if (!client) return;
-    set({ readiness: { ...get().readiness, state: "checking", error: undefined } });
+    const { node, profile, readiness: previous } = get();
+    const sameClient = () => get().client === client;
+    client.clear_chain_identity();
+    set({ readiness: { ...previous, state: "checking", error: undefined } });
     try {
       const status = JSON.parse(await retry(() => client.status())) as {
         networkId?: string;
         shardId?: string;
       };
-      const profile = get().profile;
+      if (!status.networkId || !status.shardId) throw new Error("node did not identify its network and shard");
       if (
-        profile.expectedNetworkId &&
-        status.networkId &&
-        status.networkId !== profile.expectedNetworkId
+        (profile.expectedNetworkId || previous.networkId) &&
+        status.networkId !== (profile.expectedNetworkId || previous.networkId)
       ) {
         throw new Error(
           `network mismatch: expected ${profile.expectedNetworkId}, node reports ${status.networkId}`,
@@ -205,23 +208,28 @@ export const useWallet = create<WalletState>((set, get) => ({
           `shard mismatch: expected ${profile.shard}, node reports ${status.shardId}`,
         );
       }
-      await verifyGenesis(get().node, profile);
+      const genesis = await verifyGenesis(node, { ...profile, genesis: profile.genesis || previous.genesis });
       const components = JSON.parse(await retry(() => client.resolve_all())) as Record<
         string,
         { uri: string; version: number }
       >;
+      if (!sameClient()) return;
+      client.set_chain_identity(status.networkId, status.shardId, genesis);
       set({
         readiness: {
           state: "ready",
           networkId: status.networkId,
+          genesis,
           shard: status.shardId,
           root: get().manifest ? JSON.parse(get().manifest!).root_uri : undefined,
           components,
         },
       });
     } catch (error) {
+      if (!sameClient()) return;
+      client.clear_chain_identity();
       set({
-        readiness: { state: "error", error: text(error) },
+        readiness: { ...previous, state: "error", error: text(error) },
       });
     }
   },
