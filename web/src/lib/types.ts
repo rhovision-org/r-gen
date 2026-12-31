@@ -42,6 +42,7 @@ export interface RefusalEnvelope {
   refusal?: string;
   deploy?: Receipt;
   deployId?: string | null;
+  retryAfterSeconds?: number | null;
 }
 
 export type Envelope<T> = ReadEnvelope<T> | WriteEnvelope<T> | RefusalEnvelope;

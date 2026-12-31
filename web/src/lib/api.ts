@@ -22,6 +22,7 @@ export interface WireFailure {
   deployId?: string | null;
   refusal?: string;
   deploy?: Receipt;
+  retryAfterSeconds?: number;
 }
 
 function failureFromEnvelope(envelope: RefusalEnvelope): WireFailure {
@@ -31,6 +32,10 @@ function failureFromEnvelope(envelope: RefusalEnvelope): WireFailure {
     deployId: envelope.deployId ?? envelope.deploy?.deployId ?? null,
     refusal: envelope.refusal,
     deploy: envelope.deploy,
+    ...(typeof envelope.retryAfterSeconds === "number" &&
+      Number.isSafeInteger(envelope.retryAfterSeconds) && envelope.retryAfterSeconds >= 0
+      ? { retryAfterSeconds: envelope.retryAfterSeconds }
+      : {}),
   };
 }
 

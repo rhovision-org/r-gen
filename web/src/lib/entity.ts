@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useWallet } from "./store";
 import { parseRead } from "./api";
+import { budgetedRead } from "./read-budget";
 import type { ReadEnvelope } from "./types";
 
 export function str(value: unknown, key: string): string | undefined {
@@ -43,10 +44,12 @@ export function useRead<T>(
   key: readonly unknown[],
   fetcher: (() => Promise<string>) | null,
 ) {
+  const { client, node, readiness } = useWallet();
   return useQuery<ReadEnvelope<T>>({
-    queryKey: key,
-    enabled: !!fetcher,
-    queryFn: async () => parseRead<T>(await fetcher!()),
+    queryKey: [...key, node, readiness.networkId, readiness.genesis, readiness.root],
+    enabled: !!fetcher && !!client,
+    retry: false,
+    queryFn: ({ signal }) => budgetedRead(client!, async () => parseRead<T>(await fetcher!()), signal),
   });
 }
 

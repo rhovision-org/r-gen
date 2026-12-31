@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { parseRead } from "../lib/api";
-import { loadCatalogue } from "../lib/catalogue";
+import { catalogueStatus, loadCatalogue } from "../lib/catalogue";
+import { budgetedRead } from "../lib/read-budget";
 import { str, useHeight, useRead } from "../lib/entity";
 import { isRhoUri } from "../lib/network";
 import { shortId } from "../lib/format";
@@ -39,16 +40,17 @@ async function readEntity(client: Rgen, kind: string, uri: string) {
 }
 
 function CatalogueCard({ entry }: { entry: CatalogueEntry }) {
-  const client = useWallet((state) => state.client);
+  const { client, node, readiness } = useWallet();
   const query = useQuery({
-    queryKey: ["catalogue", entry.kind, entry.uri],
-    enabled: !!client,
-    queryFn: async () => readEntity(client!, entry.kind, entry.uri),
+    queryKey: ["catalogue", node, readiness.networkId, readiness.genesis, readiness.root, entry.kind, entry.uri],
+    enabled: !!client && readiness.state === "ready",
+    retry: false,
+    queryFn: ({ signal }) => budgetedRead(client!, () => readEntity(client!, entry.kind, entry.uri), signal),
   });
   const path = KIND_ROUTE[entry.kind];
-  const status =
-    str(query.data?.data, "status") ??
-    (entry.kind === "provenance" ? "append-only" : query.isError ? "missing" : undefined);
+  const status = readiness.state === "ready"
+    ? catalogueStatus(entry.kind, query.data?.data, query.isError)
+    : undefined;
   return (
     <article className="card">
       <div className="card-head">
@@ -141,8 +143,8 @@ export default function Overview() {
         {address && identity.isLoading && <p className="muted">looking up {shortId(address, 10)}…</p>}
         {address && identity.isError && (
           <p className="muted">
-            No identity registered for this address.{" "}
-            <Link to="/identity">Create one</Link>.
+            Identity read unavailable.{" "}
+            <Link to="/identity">Open identity</Link>.
           </p>
         )}
         {identity.data && (

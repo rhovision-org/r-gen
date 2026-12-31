@@ -534,7 +534,8 @@ fn js_error(error: &SdkError) -> JsValue {
             "ok": false,
             "code": error.wire_code(),
             "message": error.to_string(),
-            "deployId": error.deploy_id()
+            "deployId": error.deploy_id(),
+            "retryAfterSeconds": error.read_retry_after_seconds()
         })
         .to_string(),
     )
