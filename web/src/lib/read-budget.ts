@@ -3,6 +3,7 @@ import { failureOf } from "./api";
 const MAX_ATTEMPTS = 4;
 const MIN_GAP_MS = 250;
 const MAX_QUEUE_WAIT_MS = 30_000;
+const MAX_READ_AGE_MS = 45_000;
 
 interface Clock {
   now(): number;
@@ -35,19 +36,23 @@ export function createReadBudget(clock: Clock = realClock) {
   let notBefore = 0;
   let limitedBy: unknown;
 
-  function turn<T>(work: () => Promise<T>, attempt: number, signal?: AbortSignal): Promise<T> {
+  function turn<T>(work: () => Promise<T>, attempt: number, deadline: number, signal?: AbortSignal): Promise<T> {
     const result = tail.then(async () => {
       checkAbort(signal);
+      if (clock.now() >= deadline) throw new Error("read queue deadline expired");
       const wait = Math.max(0, notBefore - clock.now());
       // Do not shorten a long server cooldown. Return unavailable instead of
       // waiting indefinitely or probing early; later readers share the fence.
-      if (wait > MAX_QUEUE_WAIT_MS) throw limitedBy ?? new Error("read budget cooling down");
+      if (wait > MAX_QUEUE_WAIT_MS || clock.now() + wait >= deadline)
+        throw limitedBy ?? new Error("read budget cooling down");
       if (wait) await clock.sleep(wait);
       checkAbort(signal);
+      if (clock.now() >= deadline) throw new Error("read queue deadline expired");
       try {
         const value = await work();
         notBefore = Math.max(notBefore, clock.now() + MIN_GAP_MS);
         checkAbort(signal);
+        if (clock.now() >= deadline) throw new Error("read queue deadline expired");
         return value;
       } catch (error) {
         const delay = retryDelay(error, attempt);
@@ -61,12 +66,14 @@ export function createReadBudget(clock: Clock = realClock) {
   }
 
   return async function read<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const deadline = clock.now() + MAX_READ_AGE_MS;
     for (let attempt = 0; ; attempt++) {
       try {
-        return await turn(work, attempt, signal);
+        return await turn(work, attempt, deadline, signal);
       } catch (error) {
         if (signal?.aborted || attempt + 1 >= MAX_ATTEMPTS || retryDelay(error, attempt) === null ||
-            notBefore - clock.now() > MAX_QUEUE_WAIT_MS) throw error;
+            notBefore - clock.now() > MAX_QUEUE_WAIT_MS || notBefore >= deadline ||
+            clock.now() >= deadline) throw error;
       }
     }
   };

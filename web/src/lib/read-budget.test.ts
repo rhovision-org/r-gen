@@ -31,8 +31,9 @@ describe("bounded read-only explore budget", () => {
       const at = now();
       await Promise.resolve();
       inFlight--;
-      attempts[id]++;
-      const rejected = id % 3 === 0 && attempts[id] === 1 || id === 9 && attempts[id] === 2;
+      const attempt = (attempts[id] ?? 0) + 1;
+      attempts[id] = attempt;
+      const rejected = id % 3 === 0 && attempt === 1 || id === 9 && attempt === 2;
       starts.push({ id, at, limited: rejected });
       if (rejected) throw limited(1);
       return id === 9 ? "approved" : "read";
@@ -40,7 +41,9 @@ describe("bounded read-only explore budget", () => {
     expect(peak).toBe(1);
     expect(starts.slice(0, 14).map((row) => row.id)).toEqual(Array.from({ length: 14 }, (_, id) => id));
     for (let index = 0; index + 1 < starts.length; index++) {
-      if (starts[index].limited) expect(starts[index + 1].at - starts[index].at).toBeGreaterThanOrEqual(1_000);
+      const previous = starts[index]!;
+      const next = starts[index + 1]!;
+      if (previous.limited) expect(next.at - previous.at).toBeGreaterThanOrEqual(1_000);
     }
     expect(values[9]).toBe("approved");
     expect(attempts[9]).toBe(3);
@@ -76,5 +79,43 @@ describe("bounded read-only explore budget", () => {
     expect(catalogueStatus("kasset", { status: "approved" }, true)).toBe("unavailable");
     expect(catalogueStatus("kasset", { status: "approved" }, false)).toBe("approved");
     expect(catalogueStatus("provenance", undefined, false)).toBeUndefined();
+  });
+});
+
+describe("read age and cancellation", () => {
+  it("bounds sustained 429 across all fourteen queued cards, not just each cooldown", async () => {
+    const { read, now } = fixture();
+    const starts: number[] = [];
+    const results = await Promise.allSettled(Array.from({ length: 14 }, () =>
+      read(async () => { starts.push(now()); throw limited(1); })));
+    expect(results.every((result) => result.status === "rejected")).toBe(true);
+    expect(starts.every((time) => time < 45_000)).toBe(true);
+    expect(now()).toBeLessThanOrEqual(45_000);
+  });
+
+  it("discards an expired slow observation and refuses a queued peer past its deadline", async () => {
+    let now = 0;
+    const read = createReadBudget({ now: () => now, sleep: async (ms) => { now += ms; } });
+    let queuedCalls = 0;
+    const first = read(async () => { now = 46_000; return "stale"; });
+    const second = read(async () => { queuedCalls++; return "unexpected"; });
+    await expect(first).rejects.toThrow(/deadline expired/);
+    await expect(second).rejects.toThrow(/deadline expired/);
+    expect(queuedCalls).toBe(0);
+  });
+
+  it("never starts a queued read after its query is cancelled", async () => {
+    const { read } = fixture();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const first = read(async () => { await gate; return "first"; });
+    const controller = new AbortController();
+    let calls = 0;
+    const second = read(async () => { calls++; return "unexpected"; }, controller.signal);
+    controller.abort();
+    release();
+    await expect(first).resolves.toBe("first");
+    await expect(second).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls).toBe(0);
   });
 });

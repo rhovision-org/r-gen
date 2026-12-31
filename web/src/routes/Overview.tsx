@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { parseRead } from "../lib/api";
 import { catalogueStatus, loadCatalogue } from "../lib/catalogue";
 import { budgetedRead } from "../lib/read-budget";
+import { captureReadScope, checkedRead, readScopeKey } from "../lib/read-scope";
 import { str, useHeight, useRead } from "../lib/entity";
 import { isRhoUri } from "../lib/network";
 import { shortId } from "../lib/format";
@@ -41,11 +42,13 @@ async function readEntity(client: Rgen, kind: string, uri: string) {
 
 function CatalogueCard({ entry }: { entry: CatalogueEntry }) {
   const { client, node, readiness } = useWallet();
+  const scope = captureReadScope({ client, node, readiness });
   const query = useQuery({
-    queryKey: ["catalogue", node, readiness.networkId, readiness.genesis, readiness.root, entry.kind, entry.uri],
+    queryKey: ["catalogue", ...readScopeKey(scope), entry.kind, entry.uri],
     enabled: !!client && readiness.state === "ready",
     retry: false,
-    queryFn: ({ signal }) => budgetedRead(client!, () => readEntity(client!, entry.kind, entry.uri), signal),
+    queryFn: ({ signal }) => budgetedRead(client!, () =>
+      checkedRead(scope, useWallet.getState, () => readEntity(client!, entry.kind, entry.uri)), signal),
   });
   const path = KIND_ROUTE[entry.kind];
   const status = readiness.state === "ready"
